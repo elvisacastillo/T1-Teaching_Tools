@@ -107,24 +107,10 @@ Luego abra `http://localhost:8080`.
 
 ---
 
-## Licencia
+## Condiciones de uso
 
-© 2026 Elvis A. Castillo-Camarena, Universidad Tecnológica de Panamá (UTP).
-
-Este trabajo se distribuye bajo la licencia
-[Creative Commons Atribución 4.0 Internacional (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/deed.es).
-Usted es libre de copiar, redistribuir (incluido su depósito en repositorios como Zenodo),
-adaptar y utilizar el material, incluso con fines comerciales, **siempre que otorgue el crédito
-correspondiente** al autor, incluya un enlace a la licencia e indique si realizó cambios.
-
-**Cómo citar:** Castillo-Camarena, E. A. (2026). *Herramientas de Ingeniería Vial* [Software
-educativo]. Universidad Tecnológica de Panamá. Licencia CC BY 4.0.
-
-Las librerías de terceros incluidas en `assets/vendor/` (Plotly, KaTeX y GeoTIFF) conservan sus
-propias licencias de código abierto.
-
-### Condiciones de uso
+Uso libre y gratuito con fines académicos y profesionales. Se agradece citar la autoría al
+reproducir o proyectar el material.
 
 Las herramientas son material de apoyo docente y de cálculo preliminar; los resultados deben ser
 verificados por un ingeniero idóneo antes de emplearse en un diseño definitivo.
-# T1-Teaching_Tools

@@ -547,11 +547,11 @@ const AASHTO={
   psd:[0,200,270,345,410,485,540,615,670,730,775,815],
   kCrest:[1,2,4,7,11,17,26,39,52,74,95,124],
   kSag:[3,6,9,13,18,23,30,38,45,55,63,73],
-  fmax:[0.35,0.28,0.23,0.19,0.15,0.15,0.14,0.13,0.12,0.11,0.09,0.08],
+  fmax:[0.35,0.28,0.23,0.19,0.17,0.15,0.14,0.13,0.12,0.11,0.09,0.08],
   maxGradeLevel:[6,6,5,5,4,4,3,3,3,3,3,3],
   maxGradeRolling:[7,7,7,6,6,5,5,5,4,4,4,4],
   maxGradeMountain:[10,10,9,8,7,7,7,6,6,5,5,5],
-  relGradient:[0.80,0.75,0.70,0.65,0.60,0.55,0.50,0.47,0.44,0.41,0.38,0.35],
+  // v1.1: el gradiente relativo Δ se toma de DELTA_BY_V (AASHTO 2018 p. 3-62), igual que la herramienta de rotación
   emax8_Rmin:[15,30,55,90,135,190,250,340,440,560,700,875],
   emax6_Rmin:[20,40,75,120,180,250,340,460,590,760,950,1190],
   emax4_Rmin:[30,60,110,175,270,380,510,690,900,1140,1430,1790],
@@ -622,12 +622,32 @@ function getCurveEd(curveIdx){
     return Math.max(res.e,0.02);
   }
   if(pi.eDesign!=null&&pi.eDesign>0)return pi.eDesign;
-  return getSuper(R,V,emax);
+  return eMethod5(R,V,emax);
+}
+// v1.1: sin método elegido se usa el Método 5 de AASHTO (como la herramienta e–f), mínimo 2 %
+function eMethod5(R,V,emax){
+  const r5=methodDist(5,V,R,emax);
+  return r5.invalid?getSuper(R,V,emax):Math.max(r5.e,0.02);
 }
 
+// v1.1: Δ y b_w idénticos a la herramienta de rotación de calzada.
+// Δ: gradiente relativo máximo deseable, AASHTO 2018 p. 3-62 (1:200 para V ≥ 80 km/h,
+// 1:175 a 70, 1:150 a 50, 1:125 a 30 km/h; se interpola). b_w: Tabla 3-15.
+const DELTA_BY_V=[{V:30,d:0.800},{V:50,d:100/150},{V:70,d:100/175},{V:80,d:0.500},{V:130,d:0.500}];
+const BW_TABLE=[{n:1.0,b:1.00},{n:1.5,b:0.83},{n:2.0,b:0.75},{n:2.5,b:0.70},{n:3.0,b:0.67},{n:3.5,b:0.64}];
+function interpXY(x,xs,ys){
+  if(x<=xs[0])return ys[0];
+  if(x>=xs[xs.length-1])return ys[ys.length-1];
+  let i=1;while(xs[i]<x)i++;
+  const t=(x-xs[i-1])/(xs[i]-xs[i-1]);
+  return ys[i-1]*(1-t)+ys[i]*t;
+}
+function deltaOf(V){return interpXY(V,DELTA_BY_V.map(d=>d.V),DELTA_BY_V.map(d=>d.d));}
+function bwOf(n){return interpXY(n,BW_TABLE.map(d=>d.n),BW_TABLE.map(d=>d.b));}
+// Ec. 3-23: Lr = (w·n1·e/Δ)·b_w ; con e = b0 da Lt = Lr·b0/e (Ec. 3-24)
 function getRunoffLength(e,V,w,n){
-  const delta=aashtoLookup(AASHTO.relGradient,V)/100;
-  return Math.max((w*n*e)/delta,15);
+  const delta=deltaOf(V)/100;
+  return (w*n*e)/delta*bwOf(n);
 }
 
 function getSpiralLength(V,R){
@@ -636,8 +656,8 @@ function getSpiralLength(V,R){
 }
 function spiralXY(l,Ls,R){
   const th=l*l/(2*R*Ls);
-  const x=l*(1-th*th/10+Math.pow(th,4)/216);
-  const y=l*(th/3-th*th*th/42+Math.pow(th,5)/1320);
+  const x=l*(1-th*th/10+Math.pow(th,4)/216-Math.pow(th,6)/9360);
+  const y=l*(th/3-th*th*th/42+Math.pow(th,5)/1320-Math.pow(th,7)/75600);
   return{x,y,theta:th};
 }
 
@@ -934,7 +954,7 @@ function renderPIList(){
 window.setEMethod=function(idx,val){
   const pi=state.hAlign.pis[idx];
   if(val==='auto'){pi.eMethod=null;pi.eDesign=null;}
-  else if(val==='manual'){pi.eMethod=null;pi.eDesign=getSuper(pi.R,state.designSpeed,state.emax);}
+  else if(val==='manual'){pi.eMethod=null;pi.eDesign=eMethod5(pi.R,state.designSpeed,state.emax);}
   else{pi.eMethod=parseInt(val);pi.eDesign=null;}
   renderPIList();
   computeAlignment();
@@ -2042,14 +2062,10 @@ function drawCrossSection(){
   if(al.curves){
     for(let ci=0;ci<al.curves.length;ci++){
       const cv=al.curves[ci];
-      if(cv.staPC!==undefined){
-        const staPC=cv.staPC;
-        const staPT=staPC+cv.L;
-        if(sta>=staPC&&sta<=staPT){
-          const e=getCurveEd(ci);
-          if(cv.dir==='D'){eLeft=e;eRight=-e;}
-          else{eLeft=-e;eRight=e;}
-        }
+      const sl=superSlopesAtStation(sta,ci);
+      if(sl){
+        if(cv.dir==='D'){eLeft=sl.mc;eRight=sl.ma;}
+        else{eLeft=sl.ma;eRight=sl.mc;}
       }
     }
   }
@@ -2303,7 +2319,7 @@ function buildETable(){
   let html='<table class="tbl"><thead><tr><th>R (m)</th><th>e (%)</th><th>f</th><th>L<sub>r</sub> (m)</th></tr></thead><tbody>';
   const radii=[50,75,100,125,150,175,200,250,300,400,500,700,1000,1500,2000,3000,5000];
   radii.forEach(R=>{
-    const e=getSuper(R,V,emax);
+    const e=eMethod5(R,V,emax);
     const f=V*V/(127*R)-e;
     const Lr=getRunoffLength(e,V,3.65,1);
     const Rmin=getRmin(V,emax);
@@ -2325,6 +2341,29 @@ function superSlopesEntry(d,Lt,Lr,b0,eVal){
   return{mc:eVal,ma:-eVal};
 }
 
+// v1.1: fracción del desarrollo del peralte colocada antes del PC (curvas circulares), como en la
+// herramienta de rotación de calzada y en el curso (2/3 de Lr en la tangente).
+const D1_FRAC=2/3;
+// Pendientes (mc: mitad externa, ma: mitad interna) a la distancia d desde el punto A de entrada.
+function superSlopesAt(d,Lt,Lr,crown,e,totalLen){
+  if(d<=0||d>=totalLen)return{mc:-crown,ma:-crown};
+  const a=superSlopesEntry(d,Lt,Lr,crown,e);
+  const b=superSlopesEntry(totalLen-d,Lt,Lr,crown,e);
+  return a.mc<=b.mc?a:b;
+}
+// v1.1: peralte de la sección transversal en una estación, con la misma transición que el diagrama de rotación
+function superSlopesAtStation(sta,ci){
+  const al=state.hAlign.computed;const cv=al&&al.curves&&al.curves[ci];if(!cv||cv.staPC===undefined)return null;
+  const V=state.designSpeed,e=getCurveEd(ci);
+  const crown=parseFloat($('crown').value)/100||0.02;
+  const laneW=parseFloat($('laneW').value)||3.65;
+  const nLanes=parseInt($('nLanes').value)||1;
+  const Lr=getRunoffLength(e,V,laneW,nLanes),Lt=getRunoffLength(crown,V,laneW,nLanes);
+  const d1=cv.Ls>0?Lr:D1_FRAC*Lr;
+  const totalLen=cv.L+2*(Lt+d1),staA=cv.staPC-d1-Lt;
+  const d=sta-staA;if(d<=0||d>=totalLen)return null;
+  return superSlopesAt(d,Lt,Lr,crown,e,totalLen);
+}
 function superGetParams(){
   const al=state.hAlign.computed;
   if(!al||!al.curves||!al.curves.length)return null;
@@ -2341,24 +2380,16 @@ function superGetParams(){
   const Lr=getRunoffLength(e,V,laneW,nLanes);
   const Lt=getRunoffLength(crown,V,laneW,nLanes);
   const axis=$('rotAxis').value;
-  const totalLen=Lt+Lr+curve.L+Lr+Lt;
-  const staA=curve.staPC-Lr-Lt;
+  const d1=curve.Ls>0?Lr:D1_FRAC*Lr;
+  const totalLen=curve.L+2*(Lt+d1);
+  const staA=curve.staPC-d1-Lt;
   return{ci,curve,V,e,crown,laneW,nLanes,w,Lr,Lt,axis,totalLen,staA};
 }
 
 function superEdgeElevs(d,p){
   const{Lt,Lr,crown,e,w,axis,totalLen}=p;
   let mc,ma;
-  if(d<=0||d>=totalLen){
-    mc=-crown;ma=-crown;
-  }else if(d<=Lt+Lr){
-    ({mc,ma}=superSlopesEntry(d,Lt,Lr,crown,e));
-  }else if(d<=totalLen-Lr-Lt){
-    mc=e;ma=-e;
-  }else{
-    const dm=totalLen-d;
-    ({mc,ma}=superSlopesEntry(dm,Lt,Lr,crown,e));
-  }
+  ({mc,ma}=superSlopesAt(d,Lt,Lr,crown,e,totalLen));
   const eOuter=mc*w,eInner=ma*w;
   if(axis==='center')return{outer:eOuter,inner:eInner,center:0,mc,ma};
   if(axis==='inner')return{outer:eOuter-eInner,inner:0,center:-eInner,mc,ma};
@@ -2368,16 +2399,7 @@ function superEdgeElevs(d,p){
 function superAbsEdgeElevs(d,p,va){
   const{Lt,Lr,crown,e,w,axis,totalLen,staA}=p;
   let mc,ma;
-  if(d<=0||d>=totalLen){
-    mc=-crown;ma=-crown;
-  }else if(d<=Lt+Lr){
-    ({mc,ma}=superSlopesEntry(d,Lt,Lr,crown,e));
-  }else if(d<=totalLen-Lr-Lt){
-    mc=e;ma=-e;
-  }else{
-    const dm=totalLen-d;
-    ({mc,ma}=superSlopesEntry(dm,Lt,Lr,crown,e));
-  }
+  ({mc,ma}=superSlopesAt(d,Lt,Lr,crown,e,totalLen));
   const sta=staA+d;
   const centerElev=va?va.elevAt(sta):0;
   const outer=centerElev+mc*w;
@@ -3046,13 +3068,8 @@ window.exportReport=async function(){
     if(al.curves){
       for(let ci2=0;ci2<al.curves.length;ci2++){
         const c=al.curves[ci2];
-        if(c.staPC!==undefined){
-          const sPC=c.staPC,sPT=sPC+c.L;
-          if(sta>=sPC&&sta<=sPT){
-            const e2=getCurveEd(ci2);
-            if(c.dir==='D'){eLeft=e2;eRight=-e2;}else{eLeft=-e2;eRight=e2;}
-          }
-        }
+        const sl=superSlopesAtStation(sta,ci2);
+        if(sl){ if(c.dir==='D'){eLeft=sl.mc;eRight=sl.ma;}else{eLeft=sl.ma;eRight=sl.mc;} }
       }
     }
     const perpAz=pp.az+Math.PI/2;
@@ -3170,8 +3187,9 @@ window.exportReport=async function(){
     const Lr2=getRunoffLength(e2,V,laneW,nLanes);
     const Lt2=getRunoffLength(crown,V,laneW,nLanes);
     const axis=$('rotAxis').value;
-    const totalLen2=Lt2+Lr2+curve2.L+Lr2+Lt2;
-    const staA2=curve2.staPC-Lr2-Lt2;
+    const d12=curve2.Ls>0?Lr2:D1_FRAC*Lr2;
+    const totalLen2=curve2.L+2*(Lt2+d12);
+    const staA2=curve2.staPC-d12-Lt2;
     const rp={ci,curve:curve2,V,e:e2,crown,laneW,nLanes,w:w2,Lr:Lr2,Lt:Lt2,axis,totalLen:totalLen2,staA:staA2};
     const cw=900,ch2=400;
     const oc=document.createElement('canvas');oc.width=cw;oc.height=ch2;
